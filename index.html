@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ASG Enterprise Project OS (Cloud)</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+    <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+    <script>
+        // --- 🟢 您的专属云端配置 (已集成) ---
+        const SUPABASE_URL = "https://cukqyyhgzsbgjvjcaznq.supabase.co"; 
+        const SUPABASE_KEY = "sb_publishable_6Y4ysUMpQpzaKGY_kCZB0W_cyN6U5VI";
+
+        let supabase;
+        let isCloudActive = false;
+
+        try {
+            if (typeof supabase === 'undefined') {
+                supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+                isCloudActive = true;
+                console.log("✅ ASG Cloud Connected.");
+            }
+        } catch (e) {
+            console.error("Supabase Init Failed:", e);
+        }
+
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        asg: { primary: 'rgb(64, 125, 178)', dark: 'rgb(42, 81, 126)', bg: '#F8FAFC', 'dark-bg': '#0F172A', 'dark-card': '#1E293B', 'dark-border': '#334155' }
+                    },
+                    fontFamily: { sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'] }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 3px; }
+        #asg-root { width: 100%; height: 100vh; display: block; background-color: #F8FAFC; }
+        * { box-sizing: border-box; }
+        .fade-in { animation: fadeIn 0.2s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: scale(1); } }
+        .status-cell:hover { transform: scale(1.02); }
+        .editable-input { background: transparent; border: 1px solid transparent; border-radius: 4px; width: 100%; transition: all 0.2s; }
+        .editable-input:hover { border-color: #cbd5e1; background: rgba(255,255,255,0.5); }
+        .editable-input:focus { border-color: rgb(64, 125, 178); background: white; outline: none; }
+        #crash-screen { display: none; position: fixed; inset: 0; background: white; z-index: 99999; padding: 20px; color: red; }
+    </style>
+</head>
+<body>
+    <div id="crash-screen"><h2 class="text-xl font-bold">System Error</h2><pre id="crash-log"></pre></div>
+    <div id="asg-root"></div>
+
+    <script>
+        window.onerror = function(msg, url, line, col, error) {
+            document.getElementById('crash-screen').style.display = 'block';
+            document.getElementById('crash-log').textContent = `${msg}\n${line}:${col}\n${error ? error.stack : ''}`;
+        };
+    </script>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // --- 0. 基础工具 ---
+        const generateUUID = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => (c === 'x' ? Math.random() * 16 | 0 : (Math.random() * 16 | 0) & 0x3 | 0x8).toString(16));
+
+        // --- 1. SVG 图标库 ---
+        const Icons = {
+            Search: () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>,
+            Plus: () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>,
+            Menu: () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>,
+            X: () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>,
+            Trash: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>,
+            Archive: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>,
+            Refresh: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>,
+            Calendar: () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>,
+            User: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>,
+            Logout: () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>,
+            List: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/></svg>,
+            Board: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><line x1="12" x2="12" y1="3" y2="21"/></svg>,
+            ChevronLeft: () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6"/></svg>,
+            ChevronRight: () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 18 6-6-6-6"/></svg>,
+            CloudOff: () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22.61 16.95A5 5 0 0 0 18 10h-1.26a8 8 0 0 0-7.05-6M5 5a8 8 0 0 0 4 7h1.8a5 5 0 0 0 5.2 6.28"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+        };
+
+        const Icon = ({ name, className }) => {
+            const Svg = Icons[name] || Icons.X;
+            return <span className={`inline-flex items-center justify-center flex-shrink-0 ${className || ''}`}><Svg /></span>;
+        };
+
+        // --- 2. 确认弹窗 ---
+        const ConfirmModal = ({ isOpen, onClose, onConfirm, title, message, confirmText="确认", confirmColor="bg-asg-dark" }) => {
+            if (!isOpen) return null;
+            return (
+                <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-sm fade-in p-4" onClick={onClose}>
+                    <div className="bg-white dark:bg-asg-dark-card dark:text-white rounded-xl shadow-2xl w-80 overflow-hidden" onClick={e => e.stopPropagation()}>
+                        <div className="p-5 border-b border-slate-100 dark:border-slate-700">
+                            <h3 className="font-bold text-lg text-asg-dark dark:text-white">{title}</h3>
+                            <p className="text-sm text-slate-500 mt-2">{message}</p>
+                        </div>
+                        <div className="flex justify-end gap-2 p-4 bg-slate-50 dark:bg-slate-800">
+                            <button onClick={onClose} className="px-4 py-2 text-sm text-slate-500 hover:bg-slate-200 rounded">取消</button>
+                            <button onClick={onConfirm} className={`px-4 py-2 text-sm text-white rounded shadow ${confirmColor}`}>{confirmText}</button>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // --- 3. 模态框 ---
+        const Modal = ({ isOpen, onClose, title, children, footer }) => {
+            if (!isOpen) return null;
+            return (
+                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm fade-in p-4 sm:p-0" onClick={onClose}>
+                    <div className="bg-white dark:bg-asg-dark-card dark:text-white rounded-t-2xl sm:rounded-xl shadow-2xl w-full max-w-md overflow-hidden transition-all border border-white/10" onClick={e => e.stopPropagation()}>
+                        <div className="px-6 py-4 border-b border-slate-100 dark:border-asg-dark-border flex justify-between items-center bg-slate-50/50 dark:bg-asg-dark-card">
+                            <h3 className="text-lg font-bold text-asg-dark dark:text-white">{title}</h3>
+                            <button onClick={onClose} className="text-slate-400 hover:text-rose-500 p-1 rounded-full hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"><Icon name="X" size={20}/></button>
+                        </div>
+                        <div className="p-6 space-y-4 max-h-[70vh] overflow-y-auto">{children}</div>
+                        {footer && <div className="px-6 py-4 bg-slate-50 dark:bg-slate-800/50 border-t border-slate-100 dark:border-asg-dark-border flex justify-end space-x-3">{footer}</div>}
+                    </div>
+                </div>
+            );
+        };
+
+        // --- Config ---
+        const STATUS_CONFIG = { pending: {label:'未开始',bg:'bg-slate-400'}, working: {label:'进行中',bg:'bg-asg-primary'}, stuck: {label:'已延误',bg:'bg-rose-500'}, done: {label:'已完成',bg:'bg-emerald-500'} };
+        const PRIORITY_CONFIG = { high: {label:'高',color:'bg-rose-100 text-rose-600'}, medium: {label:'中',color:'bg-amber-100 text-amber-600'}, low: {label:'低',color:'bg-sky-100 text-sky-600'} };
+
+        // --- 4. Cloud Sync ---
+        const useCloudSync = (tableName) => {
+            const [data, setData] = useState([]);
+            const [loading, setLoading] = useState(true);
+
+            const fetchData = async () => {
+                if (!isCloudActive) {
+                    const local = localStorage.getItem(`asg_${tableName}`);
+                    try { const parsed = local ? JSON.parse(local) : []; setData(Array.isArray(parsed) ? parsed : []); } catch { setData([]); }
+                    setLoading(false);
+                    return;
+                }
+                const { data: cloudData, error } = await supabase.from(tableName).select('*').order('createdAt', { ascending: false });
+                if (!error && cloudData) setData(cloudData);
+                setLoading(false);
+            };
+
+            useEffect(() => {
+                fetchData();
+                if (isCloudActive) {
+                    const channel = supabase.channel(`public:${tableName}`).on('postgres_changes', { event: '*', schema: 'public', table: tableName }, () => fetchData()).subscribe();
+                    return () => supabase.removeChannel(channel);
+                }
+            }, [tableName]);
+
+            const add = async (item) => {
+                const newItem = { ...item, id: generateUUID(), createdAt: Date.now() };
+                if (isCloudActive) {
+                    setData(prev => [newItem, ...prev]); 
+                    const { error } = await supabase.from(tableName).insert([newItem]);
+                    if(error) console.error(error);
+                } else {
+                    const newData = [newItem, ...data];
+                    setData(newData);
+                    localStorage.setItem(`asg_${tableName}`, JSON.stringify(newData));
+                }
+            };
+
+            const update = async (id, fields) => {
+                if (isCloudActive) {
+                    setData(prev => prev.map(i => i.id === id ? { ...i, ...fields } : i));
+                    await supabase.from(tableName).update(fields).eq('id', id);
+                } else {
+                    const newData = data.map(i => i.id === id ? { ...i, ...fields } : i);
+                    setData(newData);
+                    localStorage.setItem(`asg_${tableName}`, JSON.stringify(newData));
+                }
+            };
+
+            const remove = async (id) => {
+                if (isCloudActive) {
+                    setData(prev => prev.filter(i => i.id !== id));
+                    await supabase.from(tableName).delete().eq('id', id);
+                } else {
+                    const newData = data.filter(i => i.id !== id);
+                    setData(newData);
+                    localStorage.setItem(`asg_${tableName}`, JSON.stringify(newData));
+                }
+            };
+
+            const clearLocal = () => { localStorage.removeItem(`asg_${tableName}`); setData([]); };
+
+            return { data, add, update, remove, loading, clearLocal };
+        };
+
+        // --- 5. Calendar ---
+        const CalendarBoard = ({ tasks }) => {
+            const [currentDate, setCurrentDate] = useState(new Date());
+            const year = currentDate.getFullYear();
+            const month = currentDate.getMonth();
+            const daysInMonth = new Date(year, month + 1, 0).getDate();
+            const firstDay = new Date(year, month, 1).getDay();
+            const startOffset = firstDay === 0 ? 6 : firstDay - 1;
+            
+            const safeTasks = Array.isArray(tasks) ? tasks : [];
+            
+            const calendarDays = [];
+            for(let i=0; i<startOffset; i++) calendarDays.push(null);
+            for(let i=1; i<=daysInMonth; i++) {
+                const dateStr = `${year}-${String(month+1).padStart(2,'0')}-${String(i).padStart(2,'0')}`;
+                calendarDays.push({ day: i, dateStr, tasks: safeTasks.filter(t => t.endDate === dateStr) });
+            }
+            const [selectedDate, setSelectedDate] = useState(null);
+            const changeMonth = (delta) => { setCurrentDate(new Date(year, month + delta, 1)); setSelectedDate(null); };
+
+            return (
+                <div className="flex flex-col lg:flex-row h-full gap-6 fade-in">
+                    <div className="flex-1 bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
+                        <div className="flex justify-between items-center mb-6">
+                            <h2 className="text-xl font-bold text-asg-dark">{year}年 {month+1}月</h2>
+                            <div className="flex gap-2"><button onClick={() => changeMonth(-1)} className="p-1 hover:bg-slate-100 rounded"><Icon name="ChevronLeft"/></button><button onClick={() => changeMonth(1)} className="p-1 hover:bg-slate-100 rounded"><Icon name="ChevronRight"/></button></div>
+                        </div>
+                        <div className="grid grid-cols-7 text-center mb-2 font-bold text-slate-400 text-xs">{['一','二','三','四','五','六','日'].map(d=><div key={d}>{d}</div>)}</div>
+                        <div className="grid grid-cols-7 gap-2">{calendarDays.map((item, idx) => item ? (<div key={idx} onClick={() => setSelectedDate(item)} className={`h-12 sm:h-16 rounded-lg border p-1 cursor-pointer relative hover:border-asg-primary ${selectedDate?.dateStr===item.dateStr ? 'bg-blue-50 border-asg-primary' : 'border-slate-100'}`}><span className="text-sm font-medium text-slate-600">{item.day}</span>{item.tasks.length>0 && <div className="absolute bottom-1 right-1 flex gap-1">{item.tasks.map((_,i)=><div key={i} className="w-1.5 h-1.5 rounded-full bg-rose-500"></div>)}</div>}</div>) : <div key={idx}></div>)}</div>
+                    </div>
+                    <div className="w-full lg:w-80 bg-white rounded-xl border border-slate-200 p-6 shadow-sm flex flex-col">
+                        <h3 className="font-bold text-asg-dark mb-4 border-b pb-2">{selectedDate ? `${selectedDate.dateStr} 任务` : '请选择日期'}</h3>
+                        <div className="flex-1 overflow-y-auto space-y-3">
+                            {selectedDate?.tasks.map(task => (
+                                <div key={task.id} className="p-3 bg-slate-50 rounded border border-slate-200 text-sm">
+                                    <div className="font-bold text-slate-700">{task.name}</div>
+                                    <div className="flex justify-between mt-2 text-xs text-slate-500"><span>{task.owner}</span><span className={`px-1.5 rounded text-white ${(STATUS_CONFIG[task.status] || STATUS_CONFIG.pending).bg}`}>{(STATUS_CONFIG[task.status] || STATUS_CONFIG.pending).label}</span></div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // --- 6. Login ---
+        const LoginScreen = ({ onLogin }) => {
+            const [code, setCode] = useState('');
+            const handleLogin = () => {
+                if (code === '8888') onLogin('admin'); else if (code === '6666') onLogin('employee'); else alert('邀请码无效');
+            };
+            return (
+                <div className="fixed inset-0 bg-asg-dark flex items-center justify-center z-50 font-sans">
+                    <div className="bg-white/10 backdrop-blur-xl p-10 rounded-2xl shadow-2xl w-full max-w-md mx-4 text-center border border-white/20">
+                        <h1 className="text-4xl font-bold text-white mb-2 tracking-widest">ASG</h1>
+                        <p className="text-blue-100 text-xs tracking-[0.4em] uppercase mb-10">星A集团 · Cloud OS</p>
+                        {!isCloudActive && <div className="mb-4 flex items-center justify-center text-amber-300 text-xs bg-amber-900/50 p-2 rounded"><span className="mr-2"><Icon name="CloudOff" size={14}/></span> 本地模式</div>}
+                        <input id="code" type="password" placeholder="ACCESS CODE" className="w-full bg-black/20 border border-white/20 rounded-lg px-4 py-3 text-center text-white tracking-widest mb-4 focus:outline-none" value={code} onChange={e => setCode(e.target.value)} />
+                        <button onClick={handleLogin} className="w-full bg-white text-asg-dark font-bold py-3 rounded-lg hover:bg-blue-50 shadow-lg">进入系统</button>
+                    </div>
+                </div>
+            );
+        };
+
+        // --- 7. Sidebar ---
+        const Sidebar = ({ activeTab, setActiveTab, user, isCloud, onReset }) => (
+            <div className="w-64 bg-asg-dark text-white flex flex-col flex-shrink-0">
+                <div className="h-16 flex items-center px-6 font-bold text-xl tracking-widest border-b border-white/10">ASG</div>
+                <div className="flex-1 py-6 px-3 space-y-1">
+                    <button onClick={() => { setActiveTab('dashboard'); }} className={`w-full flex items-center p-3 rounded-lg ${activeTab === 'dashboard' ? 'bg-asg-primary shadow' : 'hover:bg-white/10'}`}><span className="mr-3"><Icon name="Menu"/></span> 工作台</button>
+                    <button onClick={() => setActiveTab('calendar')} className={`w-full flex items-center p-3 rounded-lg ${activeTab === 'calendar' ? 'bg-asg-primary shadow' : 'hover:bg-white/10'}`}><span className="mr-3"><Icon name="Calendar"/></span> 日程</button>
+                </div>
+                <div className="px-6 py-2 text-xs text-slate-400">状态: {isCloud ? <span className="text-emerald-400">● 云端已连接</span> : <span className="text-amber-400">● 本地模式</span>}</div>
+                <div className="px-6 pb-2"><button onClick={onReset} className="text-xs text-slate-500 hover:text-white underline">重置数据</button></div>
+                <div className="p-4 border-t border-white/10 flex items-center"><div className="w-8 h-8 rounded-full bg-white text-asg-dark flex items-center justify-center font-bold mr-3">{user.role === 'admin' ? 'A' : 'E'}</div><div className="text-sm">{user.name}</div></div>
+            </div>
+        );
+
+        // --- 8. Dashboard ---
+        const Dashboard = ({ projects, onCreateProject, onSelectProject, confirmAction, onUpdateProject, isAdmin, isEmployee }) => {
+            const [search, setSearch] = useState('');
+            const [viewFilter, setViewFilter] = useState('active'); 
+            const [showNewProjectModal, setShowNewProjectModal] = useState(false);
+            const [newProjectForm, setNewProjectForm] = useState({ name: '', owner: '', startDate: '', endDate: '' });
+
+            const safeProjects = Array.isArray(projects) ? projects : [];
+            const filteredProjects = safeProjects.filter(p => {
+                const matchSearch = (p.name || '').toLowerCase().includes(search.toLowerCase()) || (p.owner || '').toLowerCase().includes(search.toLowerCase());
+                if (!matchSearch) return false;
+                if (viewFilter === 'archived') return p.archived;
+                if (viewFilter === 'completed') return !p.archived && p.status === 'done';
+                return !p.archived && p.status !== 'done';
+            });
+
+            const handleCreate = () => {
+                if(!newProjectForm.name) return alert('请输入项目名称');
+                onCreateProject(newProjectForm);
+                setShowNewProjectModal(false);
+                setNewProjectForm({ name: '', owner: '', startDate: '', endDate: '' });
+            };
+
+            // FIX: Correctly call confirmAction with 4 arguments
+            const handleActionClick = (e, title, msg, action, id) => { 
+                e.preventDefault(); 
+                e.stopPropagation(); 
+                confirmAction(title, msg, action, id); 
+            };
+
+            return (
+                <div className="h-full flex flex-col space-y-6 fade-in">
+                    <div className="flex flex-col sm:flex-row justify-between gap-4">
+                        <h2 className="text-2xl font-bold text-asg-dark dark:text-white">工作台</h2>
+                        <div className="flex w-full sm:w-auto items-center space-x-3">
+                            <div className="relative flex-1 sm:flex-none"><div className="absolute left-3 top-2.5 text-slate-400 pointer-events-none z-10"><Icon name="Search" size={18} /></div><input className="pl-10 pr-4 py-2 w-full sm:w-64 bg-white dark:bg-asg-dark-card dark:text-white border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-asg-primary" value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索项目..."/></div>
+                            {(isAdmin || isEmployee) && <button onClick={() => setShowNewProjectModal(true)} className="bg-asg-dark hover:bg-asg-primary text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center shadow-lg transition-colors whitespace-nowrap"><span className="mr-2"><Icon name="Plus"/></span> 新建项目</button>}
+                        </div>
+                    </div>
+                    <div className="flex space-x-1 bg-slate-200/50 p-1 rounded-lg w-fit border border-slate-200">{[{ id: 'active', label: '进行中' }, { id: 'completed', label: '已完成' }, { id: 'archived', label: '已归档' }].map(tab => (<button key={tab.id} onClick={() => setViewFilter(tab.id)} className={`px-4 py-1.5 rounded-md text-sm font-medium transition-all ${viewFilter === tab.id ? 'bg-white text-asg-dark shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>{tab.label}</button>))}</div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 overflow-y-auto pb-10">
+                        {filteredProjects.map(p => (
+                            <div key={p.id} className="bg-white rounded-xl border p-5 shadow-sm hover:shadow-md relative group">
+                                {isAdmin && (
+                                    <div className="absolute top-3 right-3 flex gap-2 z-20 pointer-events-auto" onClick={e=>e.stopPropagation()}>
+                                        {p.archived ? 
+                                            <button onClick={(e) => handleActionClick(e, '还原项目', '确定要还原此项目吗？', 'restoreProject', p.id)} className="p-1.5 text-emerald-600 bg-emerald-50 hover:bg-emerald-100 rounded border border-emerald-200"><Icon name="Refresh"/></button> :
+                                            <button onClick={(e) => handleActionClick(e, '归档项目', '确定要归档此项目吗？', 'archiveProject', p.id)} className="p-1.5 text-slate-500 bg-slate-50 hover:bg-slate-100 rounded border border-slate-200"><Icon name="Archive"/></button>
+                                        }
+                                        <button onClick={(e) => handleActionClick(e, '删除项目', '确定要永久删除此项目吗？', 'deleteProject', p.id)} className="p-1.5 text-rose-500 bg-rose-50 hover:bg-rose-100 rounded border border-rose-200"><Icon name="Trash"/></button>
+                                    </div>
+                                )}
+                                <div onClick={() => onSelectProject(p.id)} className="cursor-pointer">
+                                    <div className="flex items-center mb-4 pr-20">
+                                        <div className={`w-10 h-10 rounded flex items-center justify-center text-white font-bold shrink-0 ${(STATUS_CONFIG[p.status] || STATUS_CONFIG.pending).bg}`}>{p.name?p.name[0]:'P'}</div>
+                                        <div className="ml-3 overflow-hidden w-full">
+                                            {isAdmin ? <input className="editable-input font-bold text-lg truncate z-20 relative" value={p.name} onClick={(e) => e.stopPropagation()} onChange={(e) => onUpdateProject(p.id, 'name', e.target.value)} /> : <h3 className="font-bold text-lg truncate">{p.name}</h3>}
+                                            <span className={`text-xs px-2 py-0.5 rounded text-white ${(STATUS_CONFIG[p.status] || STATUS_CONFIG.pending).bg}`}>{(STATUS_CONFIG[p.status] || STATUS_CONFIG.pending).label}</span>
+                                        </div>
+                                    </div>
+                                    <div className="mb-3"><div className="flex justify-between text-xs text-slate-500 mb-1"><span>项目进度</span><span className="font-bold">{Math.round(p.progress || 0)}%</span></div><div className="w-full bg-slate-100 rounded-full h-2"><div className="bg-asg-primary h-2 rounded-full transition-all duration-700" style={{ width: `${p.progress || 0}%` }}></div></div></div>
+                                    <div className="text-sm text-slate-500 space-y-2"><div className="flex items-center"><span className="mr-2 opacity-60"><Icon name="User"/></span> {p.owner}</div><div className="flex items-center"><span className="mr-2 opacity-60"><Icon name="Calendar"/></span> {p.startDate} - {p.endDate}</div></div>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                    {showNewProjectModal && (
+                        <Modal isOpen={true} onClose={() => setShowNewProjectModal(false)} title="新建项目" footer={<><button onClick={() => setShowNewProjectModal(false)} className="px-4 py-2 text-slate-500 hover:bg-slate-100 rounded">取消</button><button onClick={() => { onCreateProject(newProjectForm); setShowNewProjectModal(false); }} className="px-4 py-2 bg-asg-dark text-white rounded">创建</button></>}>
+                            <div className="space-y-3">
+                                <input className="w-full border rounded p-2 text-sm" placeholder="项目名称" onChange={e => setNewProjectForm({...newProjectForm, name: e.target.value})} />
+                                <input className="w-full border rounded p-2 text-sm" placeholder="负责人" onChange={e => setNewProjectForm({...newProjectForm, owner: e.target.value})} />
+                                <div className="grid grid-cols-2 gap-2"><div><label className="text-xs text-slate-500">开始日期</label><input type="date" className="w-full border rounded p-2 text-sm" onChange={e => setNewProjectForm({...newProjectForm, startDate: e.target.value})} /></div><div><label className="text-xs text-slate-500">结束日期</label><input type="date" className="w-full border rounded p-2 text-sm" onChange={e => setNewProjectForm({...newProjectForm, endDate: e.target.value})} /></div></div>
+                            </div>
+                        </Modal>
+                    )}
+                </div>
+            );
+        };
+
+        const ProjectBoard = ({ project, tasks, onUpdateTask, onAddTask, confirmAction, isAdmin, isEmployee }) => {
+            const [viewMode, setViewMode] = useState('list');
+            const [showNewTaskModal, setShowNewTaskModal] = useState(false);
+            const [newTaskForm, setNewTaskForm] = useState({ priority: 'medium' });
+
+            const kanbanColumns = Object.keys(STATUS_CONFIG);
+            const safeTasks = Array.isArray(tasks) ? tasks : [];
+
+            const handleAddTask = () => {
+                if(!newTaskForm.name) return alert("请输入任务名称");
+                onAddTask(newTaskForm);
+                setShowNewTaskModal(false);
+                setNewTaskForm({ priority: 'medium' });
+            };
+            const cyclePriority = (taskId, currentPriority) => {
+                if (!isAdmin) return;
+                const keys = Object.keys(PRIORITY_CONFIG);
+                const nextIdx = (keys.indexOf(currentPriority) + 1) % keys.length;
+                onUpdateTask(taskId, 'priority', keys[nextIdx]);
+            };
+            // FIX: Helper for delete action
+            const handleDeleteClick = (e, id) => {
+                 e.preventDefault(); e.stopPropagation();
+                 confirmAction('删除任务', '确定删除此任务？', 'deleteTask', id);
+            };
+
+
+            return (
+                <div className="space-y-6 h-full flex flex-col fade-in">
+                    <div className="bg-white rounded-xl border p-4 shadow-sm flex justify-between items-center">
+                        <div><h2 className="text-xl font-bold text-asg-dark">{project.name}</h2><p className="text-xs text-slate-500 mt-1">{project.startDate} - {project.endDate}</p></div>
+                        <div className="flex space-x-2"><button onClick={() => setViewMode('list')} className={`px-3 py-1.5 rounded text-sm ${viewMode==='list' ? 'bg-asg-dark text-white' : 'text-slate-500'}`}><Icon name="List"/> 列表</button><button onClick={() => setViewMode('kanban')} className={`px-3 py-1.5 rounded text-sm ${viewMode==='kanban' ? 'bg-asg-dark text-white' : 'text-slate-500'}`}><Icon name="Board"/> 看板</button><button onClick={() => setShowNewTaskModal(true)} className="bg-asg-primary text-white px-3 py-1.5 rounded text-sm flex items-center"><Icon name="Plus"/> 任务</button></div>
+                    </div>
+                    <div className="flex-1 overflow-hidden bg-white rounded-xl border shadow-sm p-1">
+                        {viewMode === 'list' ? (
+                            <div className="h-full overflow-auto"><table className="w-full text-sm text-left"><thead className="bg-slate-50 text-slate-500 sticky top-0"><tr><th className="px-6 py-3">任务</th><th className="px-6 py-3">负责人</th><th className="px-6 py-3 text-center">状态</th><th className="px-6 py-3 text-center">优先级</th><th className="px-6 py-3">时间</th><th className="px-6 py-3 text-center">操作</th></tr></thead><tbody className="divide-y divide-slate-100">{safeTasks.map(t => (<tr key={t.id} className="hover:bg-slate-50"><td className="px-6 py-3 font-medium">{isAdmin ? <input className="editable-input" value={t.name} onChange={e => onUpdateTask(t.id, 'name', e.target.value)}/> : t.name}</td><td className="px-6 py-3">{t.owner}</td><td className="px-6 py-3 text-center"><button onClick={() => (isAdmin || isEmployee) && onUpdateTask(t.id, 'cycleStatus')} className={`px-3 py-1 rounded text-xs text-white ${STATUS_CONFIG[t.status]?.bg}`}>{STATUS_CONFIG[t.status]?.label}</button></td><td className="px-6 py-3 text-center"><button onClick={() => cyclePriority(t.id, t.priority)} className={`px-2 py-1 rounded text-xs w-full ${(PRIORITY_CONFIG[t.priority] || PRIORITY_CONFIG.medium).color} ${!isAdmin && 'cursor-default'}`}>{(t.priority || 'medium').toUpperCase()}</button></td><td className="px-6 py-3 text-slate-500">{t.startDate} - {t.endDate}</td><td className="px-6 py-3 text-center">{isAdmin && <button onClick={(e) => handleDeleteClick(e, t.id)} className="text-slate-400 hover:text-rose-500"><Icon name="Trash"/></button>}</td></tr>))}</tbody></table></div>
+                        ) : (
+                            <div className="flex h-full p-4 gap-4 overflow-x-auto">{kanbanColumns.map(status => (<div key={status} className="flex-shrink-0 w-72 bg-slate-50 rounded-lg border flex flex-col"><div className={`p-3 font-bold text-sm text-white rounded-t-lg ${STATUS_CONFIG[status].bg}`}>{STATUS_CONFIG[status].label}</div><div className="p-2 space-y-2 overflow-y-auto flex-1">{safeTasks.filter(t => t.status === status).map(t => (<div key={t.id} className="bg-white p-3 rounded border shadow-sm hover:shadow-md"><div className="flex justify-between items-start mb-2"><span className={`text-[10px] px-1.5 rounded border ${(PRIORITY_CONFIG[t.priority] || PRIORITY_CONFIG.medium).color}`}>{(PRIORITY_CONFIG[t.priority] || PRIORITY_CONFIG.medium).label}</span>{isAdmin && <button onClick={(e) => handleDeleteClick(e, t.id)} className="text-slate-300 hover:text-rose-500"><Icon name="Trash"/></button>}</div><div className="font-medium text-sm mb-2">{t.name}</div><div className="text-xs text-slate-500 flex justify-between items-center"><span>{t.owner}</span><button onClick={() => onUpdateTask(t.id, 'cycleStatus')} className="text-asg-primary hover:underline">流转 &rarr;</button></div></div>))}</div></div>))}</div>
+                        )}
+                    </div>
+                    {showNewTaskModal && (
+                        <Modal isOpen={true} onClose={() => setShowNewTaskModal(false)} title="添加任务" footer={<><button onClick={() => setShowNewTaskModal(false)} className="px-4 py-2 text-slate-500 hover:bg-slate-100 rounded">取消</button><button onClick={handleAddTask} className="px-4 py-2 bg-asg-dark text-white rounded">添加</button></>}>
+                            <div className="space-y-3">
+                                <input className="w-full border rounded p-2 text-sm" placeholder="任务名称" onChange={e => setNewTaskForm({...newTaskForm, name: e.target.value})} />
+                                <input className="w-full border rounded p-2 text-sm" placeholder="负责人" onChange={e => setNewTaskForm({...newTaskForm, owner: e.target.value})} />
+                                <select className="w-full border rounded p-2 text-sm" onChange={e => setNewTaskForm({...newTaskForm, priority: e.target.value})}><option value="medium">优先级: 中</option><option value="high">高</option><option value="low">低</option></select>
+                                <div className="flex gap-2"><div className="w-1/2"><label className="text-xs text-slate-500">开始日期</label><input type="date" className="w-full border rounded p-2 text-sm" onChange={e => setNewTaskForm({...newTaskForm, startDate: e.target.value})} /></div><div className="w-1/2"><label className="text-xs text-slate-500">截止日期</label><input type="date" className="w-full border rounded p-2 text-sm" onChange={e => setNewTaskForm({...newTaskForm, endDate: e.target.value})} /></div></div>
+                            </div>
+                        </Modal>
+                    )}
+                </div>
+            );
+        };
+
+        // --- 9. App ---
+        const App = () => {
+            const [user, setUser] = useState(null);
+            
+            // Lazy load initial state from localStorage
+            const [projects, setProjects] = useState(() => {
+                const saved = localStorage.getItem('asg_projects');
+                try { return saved ? JSON.parse(saved) : []; } catch { return []; }
+            });
+            const [tasks, setTasks] = useState(() => {
+                const saved = localStorage.getItem('asg_tasks');
+                try { return saved ? JSON.parse(saved) : []; } catch { return []; }
+            });
+
+            const [activeTab, setActiveTab] = useState('dashboard');
+            const [activeProjectId, setActiveProjectId] = useState(null);
+            const [confirm, setConfirm] = useState({ isOpen: false, action: null, message: '' });
+
+            // Cloud hooks
+            const projectsStore = useCloudSync('projects');
+            const tasksStore = useCloudSync('tasks');
+            
+            // Use cloud data when active, else fallback to local state
+            const displayProjects = isCloudActive ? projectsStore.data : projects;
+            const displayTasks = isCloudActive ? tasksStore.data : tasks;
+
+            useEffect(() => {
+                if (!isCloudActive) {
+                     localStorage.setItem('asg_projects', JSON.stringify(projects));
+                }
+            }, [projects]);
+            useEffect(() => {
+                if (!isCloudActive) {
+                    localStorage.setItem('asg_tasks', JSON.stringify(tasks));
+                }
+            }, [tasks]);
+            
+            useEffect(() => {
+                const u = localStorage.getItem('asg_user');
+                if (u) setUser(JSON.parse(u));
+            }, []);
+
+            const handleLogin = (role) => {
+                const u = { role, name: role === 'admin' ? 'Admin' : 'Employee' };
+                setUser(u);
+                localStorage.setItem('asg_user', JSON.stringify(u));
+            };
+
+            const logout = () => {
+                setUser(null);
+                localStorage.removeItem('asg_user');
+                setActiveProjectId(null);
+                setActiveTab('dashboard');
+            };
+
+            const resetData = () => {
+                if (confirm('确定要重置所有数据吗？这将清空本地所有缓存数据。')) {
+                    if(isCloudActive) {
+                        alert("云端模式下无法重置全部数据，请手动删除。");
+                    } else {
+                        setProjects([]);
+                        setTasks([]);
+                        localStorage.removeItem('asg_projects');
+                        localStorage.removeItem('asg_tasks');
+                        alert('数据已重置');
+                        location.reload();
+                    }
+                }
+            };
+
+            // Recalculate Progress Logic
+            const recalcProject = (pid, currentTasks) => {
+                const pTasks = currentTasks.filter(t => t.projectId === pid);
+                if (pTasks.length === 0) {
+                    if(isCloudActive) projectsStore.update(pid, { progress: 0 });
+                    else setProjects(prev => prev.map(p => p.id === pid ? { ...p, progress: 0 } : p));
+                    return;
+                }
+                const doneCount = pTasks.filter(t => t.status === 'done').length;
+                const progress = Math.round((doneCount / pTasks.length) * 100);
+                const isAllDone = doneCount === pTasks.length;
+
+                if(isCloudActive) {
+                    const currentProject = projectsStore.data.find(p => p.id === pid);
+                    if (currentProject) {
+                         let newStatus = currentProject.status;
+                         if (isAllDone) newStatus = 'done';
+                         else if (newStatus === 'done' && !isAllDone) newStatus = 'working';
+                         if (currentProject.progress !== progress || currentProject.status !== newStatus) {
+                             projectsStore.update(pid, { progress, status: newStatus });
+                         }
+                    }
+                } else {
+                    setProjects(prev => prev.map(p => {
+                        if (p.id === pid) {
+                            let newStatus = p.status;
+                            if (isAllDone) newStatus = 'done';
+                            else if (newStatus === 'done' && !isAllDone) newStatus = 'working';
+                            return { ...p, progress, status: newStatus };
+                        }
+                        return p;
+                    }));
+                }
+            };
+
+            // Actions
+            const handleAction = async (type, payload) => {
+                if (isCloudActive) {
+                     if (type === 'addProject') await projectsStore.add({ name: payload.name, owner: payload.owner || '待定', status: 'pending', progress: 0, archived: false, startDate: payload.startDate, endDate: payload.endDate });
+                     if (type === 'updateProject') await projectsStore.update(payload.id, { [payload.field]: payload.val });
+                     if (type === 'deleteProject') { await projectsStore.remove(payload); displayTasks.filter(t => t.projectId === payload).forEach(t => tasksStore.remove(t.id)); }
+                     if (type === 'archiveProject') await projectsStore.update(payload, { archived: true });
+                     if (type === 'restoreProject') await projectsStore.update(payload, { archived: false });
+                     
+                     if (type === 'addTask') {
+                         const newTask = { projectId: activeProjectId, name: payload.name, owner: payload.owner || '待定', status: 'pending', priority: payload.priority, startDate: payload.startDate, endDate: payload.endDate, comments: 0 };
+                         await tasksStore.add(newTask);
+                         // Optimistic calc for cloud is hard without new ID, wait for sync or do partial update
+                     }
+                     if (type === 'updateTask') await tasksStore.update(payload.id, { [payload.field]: payload.val });
+                     if (type === 'cycleStatus') {
+                         const t = displayTasks.find(t => t.id === payload);
+                         if (t) {
+                             const keys = Object.keys(STATUS_CONFIG);
+                             const next = keys[(keys.indexOf(t.status) + 1) % keys.length];
+                             await tasksStore.update(payload, { status: next });
+                             // Recalc
+                             const updatedTasks = displayTasks.map(task => task.id === payload ? { ...task, status: next } : task);
+                             recalcProject(t.projectId, updatedTasks);
+                         }
+                     }
+                     if (type === 'deleteTask') {
+                         const task = displayTasks.find(t => t.id === payload);
+                         if (task) {
+                             await tasksStore.remove(payload);
+                             const updatedTasks = displayTasks.filter(t => t.id !== payload);
+                             recalcProject(task.projectId, updatedTasks);
+                         }
+                     }
+                } else {
+                     // Local Logic
+                    if (type === 'addProject') {
+                        const newId = generateUUID();
+                        setProjects(prev => [{ ...payload, id: newId, status: 'pending', progress: 0, archived: false }, ...prev]);
+                    }
+                    if (type === 'updateProject') {
+                        setProjects(prev => prev.map(p => p.id === payload.id ? { ...p, [payload.field]: payload.val } : p));
+                    }
+                    if (type === 'deleteProject') {
+                        setProjects(prev => prev.filter(p => p.id !== payload));
+                        setTasks(prev => prev.filter(t => t.projectId !== payload));
+                    }
+                    if (type === 'archiveProject') {
+                        setProjects(prev => prev.map(p => p.id === payload ? { ...p, archived: true } : p));
+                    }
+                    if (type === 'restoreProject') {
+                        setProjects(prev => prev.map(p => p.id === payload ? { ...p, archived: false } : p));
+                    }
+                    
+                    if (type === 'addTask') {
+                        const newId = generateUUID();
+                        const newTask = { ...payload, id: newId, projectId: activeProjectId, status: 'pending' };
+                        const newTaskList = [...tasks, newTask];
+                        setTasks(newTaskList);
+                        recalcProject(activeProjectId, newTaskList);
+                    }
+                    if (type === 'updateTask') {
+                        setTasks(prev => prev.map(t => t.id === payload.id ? { ...t, [payload.field]: payload.val } : t));
+                    }
+                    if (type === 'cycleStatus') {
+                        const task = tasks.find(t => t.id === payload);
+                        if (task) {
+                            const keys = Object.keys(STATUS_CONFIG);
+                            const next = keys[(keys.indexOf(task.status) + 1) % keys.length];
+                            const updatedTasks = tasks.map(t => t.id === payload ? { ...t, status: next } : t);
+                            setTasks(updatedTasks);
+                            recalcProject(task.projectId, updatedTasks);
+                        }
+                    }
+                    if (type === 'deleteTask') {
+                        const task = tasks.find(t => t.id === payload);
+                        if (task) {
+                            const updatedTasks = tasks.filter(t => t.id !== payload);
+                            setTasks(updatedTasks);
+                            recalcProject(task.projectId, updatedTasks);
+                        }
+                    }
+                }
+            };
+
+            const triggerConfirm = (title, msg, actionType, payload) => {
+                setConfirm({ isOpen: true, title, message: msg, action: () => handleAction(actionType, payload) });
+            };
+            const executeConfirm = () => { if (confirm.action) confirm.action(); setConfirm(prev => ({ ...prev, isOpen: false })); };
+
+            if (!user) return <LoginScreen onLogin={handleLogin} />;
+
+            const activeProject = displayProjects.find(p => p.id === activeProjectId);
+
+            // Helper wrappers
+            const createProject = (form) => handleAction('addProject', form);
+            const updateProjectField = (id, field, val) => handleAction('updateProject', { id, field, val });
+            const createTask = (form) => handleAction('addTask', form);
+            const updateTaskField = (id, type, val) => handleAction(type === 'cycleStatus' ? 'cycleStatus' : 'updateTask', type === 'cycleStatus' ? id : {id, field: type, val});
+
+
+            return (
+                <div className="flex h-screen bg-asg-bg text-slate-800 font-sans">
+                    <Sidebar activeTab={activeTab} setActiveTab={(t) => { setActiveTab(t); setActiveProjectId(null); }} user={user} isCloud={isCloudActive} onReset={resetData} />
+                    <div className="flex-1 flex flex-col h-screen overflow-hidden relative">
+                        <div className="h-16 bg-white border-b border-slate-200 flex justify-between items-center px-6 flex-shrink-0">
+                            <div className="font-bold text-slate-700 flex items-center">{activeProject ? <><span onClick={() => setActiveProjectId(null)} className="cursor-pointer hover:text-asg-primary">工作台</span> <span className="mx-2 text-slate-400">/</span> {activeProject.name}</> : (activeTab==='calendar'?'日程':'工作台')}</div>
+                            <button onClick={logout} className="text-slate-500 hover:text-rose-600 flex items-center text-sm"><span className="mr-1"><Icon name="Logout"/></span> 退出</button>
+                        </div>
+                        <div className="flex-1 overflow-hidden p-6 bg-slate-50">
+                            {(isCloudActive && projectsStore.loading) && <div className="flex h-full items-center justify-center text-slate-400">正在连接云端数据库...</div>}
+                            {!projectsStore.loading && activeTab === 'dashboard' && !activeProjectId && <Dashboard projects={displayProjects} onCreateProject={createProject} confirmAction={triggerConfirm} onUpdateProject={updateProjectField} onSelectProject={(id) => { setActiveProjectId(id); setActiveTab('projects'); }} isAdmin={user.role === 'admin'} isEmployee={user.role === 'employee'} />}
+                            {!projectsStore.loading && activeTab === 'projects' && activeProject && <ProjectBoard project={activeProject} tasks={displayTasks.filter(t => t.projectId === activeProject.id)} onUpdateTask={updateTaskField} onAddTask={createTask} confirmAction={triggerConfirm} isAdmin={user.role === 'admin'} isEmployee={user.role === 'employee'} />}
+                            {!projectsStore.loading && activeTab === 'projects' && !activeProject && <div className="h-full flex flex-col items-center justify-center text-slate-400"><p>请选择一个项目</p><button onClick={() => setActiveTab('dashboard')} className="mt-4 text-asg-primary underline">返回工作台</button></div>}
+                            {!projectsStore.loading && activeTab === 'calendar' && <CalendarBoard tasks={displayTasks} />}
+                        </div>
+                    </div>
+                    {confirm.isOpen && <ConfirmModal isOpen={true} title={confirm.title} message={confirm.message} onConfirm={executeConfirm} onClose={() => setConfirm(prev => ({ ...prev, isOpen: false }))} confirmColor={confirm.title.includes('删除') ? 'bg-rose-500' : 'bg-asg-dark'} />}
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('asg-root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
